@@ -173,9 +173,20 @@ class AnsiPen:
         elif not transition and len(colors) != 2:
             raise ValueError("Gradient, if no transition, needs exactly two colors")
         rgb_colors = [_ensure_rgb(color) for color in colors]
-        color_steps = [(steps - 1) // (len(rgb_colors) - 1)] * (len(rgb_colors) - 1)
-        if sum(color_steps) < (steps - 1):
-            color_steps[-1] += 1
+        if steps <= 0:
+            return []
+        if steps == 1:
+            return [self.rgb_style(rgb_colors[0], False)]
+        if steps < len(rgb_colors):
+            # Sample stops across the full range while preserving endpoints and order.
+            indices = [i * (len(rgb_colors) - 1) // (steps - 1) for i in range(steps)]
+            return [self.rgb_style(rgb_colors[idx], False) for idx in indices]
+        segments = len(rgb_colors) - 1
+        base_steps, remainder = divmod(steps - 1, segments)
+        color_steps = [
+            base_steps + (1 if i >= segments - remainder else 0)
+            for i in range(segments)
+        ]
         assert sum(color_steps) == steps - 1
         result: List[Style] = []
         for start, end, st in zip(rgb_colors, rgb_colors[1:], color_steps):
