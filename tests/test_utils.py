@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """Test utility functions"""
+import re
+
 import pytest
 from cfonts.colors import (
     AnsiPen,
     TrueColorPen,
+    _ensure_rgb,
     get_closest,
     hex_to_rgb,
     hsv_to_rgb,
@@ -154,3 +157,72 @@ def test_generate_gradients():
 
     assert len(pen.get_gradient(["red", "yellow", "green"], 20, True)) == 20
     assert len(pen.get_gradient(["red", "yellow", "green"], 23, True)) == 23
+
+
+@pytest.mark.parametrize("steps", [4, 10, 11, 12, 20, 23])
+def test_generate_gradients_four_colors(steps):
+    pen = AnsiPen()
+    colors = ["red", "#f80", "green", "blue"]
+    assert len(pen.get_gradient(colors, steps, True)) == steps
+
+
+@pytest.mark.parametrize("steps", [5, 6, 7, 8, 9, 12])
+def test_generate_gradients_five_colors(steps):
+    pen = AnsiPen()
+    colors = ["red", "#f80", "green", "cyan", "blue"]
+    assert len(pen.get_gradient(colors, steps, True)) == steps
+
+
+@pytest.mark.parametrize(
+    "steps,stop_indices",
+    [
+        (4, [0, 1, 2, 3]),
+        (10, [0, 3, 6, 9]),
+        (11, [0, 3, 6, 10]),
+        (12, [0, 3, 7, 11]),
+    ],
+)
+def test_generate_gradients_preserves_stops_and_order(steps, stop_indices):
+    pen = TrueColorPen()
+    colors = ["red", "#f80", "green", "blue"]
+    styles = pen.get_gradient(colors, steps, True)
+    assert len(styles) == steps
+    for color, idx in zip(colors, stop_indices):
+        match = re.fullmatch(r"\x1b\[38;2;(\d+);(\d+);(\d+)m", styles[idx].open)
+        assert match is not None
+        actual_rgb = tuple(int(v) for v in match.groups())
+        expected_rgb = _ensure_rgb(color)
+        # Allow 1-channel delta from pre-existing float truncation
+        # in get_linear/hsv_to_rgb.
+        assert all(abs(a - e) <= 1 for a, e in zip(actual_rgb, expected_rgb))
+
+
+def test_generate_gradients_three_color_remainder_matches_existing():
+    pen = TrueColorPen()
+    colors = ["red", "#f80", "green"]
+    styles = pen.get_gradient(colors, 6, True)
+    assert len(styles) == 6
+    assert styles[0] == pen.rgb_style(_ensure_rgb("red"), False)
+    assert styles[2] == pen.rgb_style(_ensure_rgb("#f80"), False)
+    assert styles[5] == pen.rgb_style(_ensure_rgb("green"), False)
+
+
+def test_generate_gradients_fewer_steps_than_stops():
+    pen = TrueColorPen()
+    colors = ["red", "#f80", "green", "blue"]
+
+    def rgb_style(color):
+        return pen.rgb_style(_ensure_rgb(color), False)
+
+    expected_three = [rgb_style(c) for c in ["red", "#f80", "blue"]]
+    assert pen.get_gradient(colors, 3, True) == expected_three
+    assert pen.get_gradient(colors, 2, True) == [rgb_style("red"), rgb_style("blue")]
+    assert pen.get_gradient(colors, 1, True) == [rgb_style("red")]
+    assert pen.get_gradient(colors, 0, True) == []
+    assert pen.get_gradient(colors, -2, True) == []
+    assert pen.get_gradient(["red", "green"], 1) == [rgb_style("red")]
+
+    with pytest.raises(ValueError):
+        pen.get_gradient(["red"], 0, True)
+    with pytest.raises(ValueError):
+        pen.get_gradient(["red", "green", "blue"], 0)
